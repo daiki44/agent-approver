@@ -1,8 +1,11 @@
 import io
 import json
+import os
+import tempfile
 import uuid
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from hook import codex_permission_request as hook
@@ -106,6 +109,54 @@ class CodexPermissionRequestTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(output.getvalue(), "")
+
+    def _run_hook_in_orca(self, session_id, state):
+        """Run the hook as Orca would, with `state` as its look-around record."""
+        with tempfile.TemporaryDirectory() as user_data:
+            if state is not None:
+                Path(user_data, "bot-look-around.json").write_text(state)
+            env = {"ORCA_AGENT_SESSION_ID": session_id, "ORCA_USER_DATA_PATH": user_data}
+            with patch.dict(os.environ, env):
+                return self._run_hook({"decision": "allow"})
+
+    LOOK_AROUND_STATE = json.dumps(
+        {
+            "bots": {
+                "bot-without-runs": {},
+                "bot-1": {
+                    "runs": [{"sessionId": "look-running", "startedAt": 1}],
+                    "pastSessionIds": ["look-past"],
+                    "tidyUp": {"runs": [{"sessionId": "tidy-up", "startedAt": 1}]},
+                },
+            }
+        }
+    )
+
+    def test_orca_look_around_is_left_to_orca(self):
+        for session_id in ("look-running", "look-past"):
+            with self.subTest(session_id=session_id):
+                exit_code, stdout, requests = self._run_hook_in_orca(
+                    session_id, self.LOOK_AROUND_STATE
+                )
+
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(stdout, "")
+                self.assertEqual(requests, [])
+
+    def test_other_orca_sessions_still_reach_the_app(self):
+        _, stdout, requests = self._run_hook_in_orca(
+            "regular-chat", self.LOOK_AROUND_STATE
+        )
+
+        self.assertEqual(len(requests), 1)
+        self.assertIn("allow", stdout)
+
+    def test_unreadable_look_around_state_still_reaches_the_app(self):
+        for state in (None, "not-json", "[]", '{"bots": []}', '{"bots": {"b": {"runs": [1]}}}'):
+            with self.subTest(state=state):
+                _, _, requests = self._run_hook_in_orca("look-running", state)
+
+                self.assertEqual(len(requests), 1)
 
 
 if __name__ == "__main__":

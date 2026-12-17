@@ -53,6 +53,7 @@ Codex requests for Bash, `apply_patch`, and MCP tools are displayed as standard 
 - **Dismiss, timeout, app unavailable, or hook error** produces no hook decision, so Codex continues to its normal approval prompt.
 - Claude-specific `updatedPermissions`, `AskUserQuestion`, and `ExitPlanMode` behavior is not exposed through the Codex adapter.
 - Agent auto-approval is intentionally not inferred from Codex transcript paths or undocumented fields.
+- Scheduled "look around" runs of [Orca](https://github.com/stablyai/orca) bots produce no card and no hook decision. Orca starts them read-only and answers their approvals itself. They are recognized by looking up `ORCA_AGENT_SESSION_ID` in Orca's `bot-look-around.json`; if that record cannot be read, the request is shown as usual.
 
 This is fail-open by design: the adapter must never make the native Codex prompt unavailable just because the menu bar app is not running.
 
