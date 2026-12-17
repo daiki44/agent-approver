@@ -46,6 +46,33 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _is_orca_look_around() -> bool:
+    """Whether this approval belongs to an Orca bot's scheduled "look around" run.
+
+    Orca answers those approvals itself: it accepts reads on its own allowlist and
+    declines the rest. Codex asks this hook first, so a card here would hold up an
+    unattended run and an Allow would override Orca's read-only policy.
+
+    The record read here is internal to Orca. If it is missing or its shape
+    changes, the request goes to the app as usual.
+    """
+    session_id = os.environ.get("ORCA_AGENT_SESSION_ID")
+    user_data_path = os.environ.get("ORCA_USER_DATA_PATH")
+    if not session_id or not user_data_path:
+        return False
+    try:
+        record = Path(user_data_path) / "bot-look-around.json"
+        bots = json.loads(record.read_text(encoding="utf-8"))["bots"]
+        return any(
+            session_id in bot.get("pastSessionIds", [])
+            or any(run["sessionId"] == session_id for run in bot.get("runs", []))
+            for bot in bots.values()
+        )
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+        _debug_log(f"Could not read Orca look-around record: {error}")
+        return False
+
+
 def build_app_request(hook_input: dict[str, Any]) -> dict[str, Any]:
     tool_input = hook_input.get("tool_input", {})
     if not isinstance(tool_input, dict):
@@ -86,6 +113,10 @@ def main() -> int:
         hook_input = json.loads(raw_input)
         if not isinstance(hook_input, dict):
             raise ValueError("Codex hook input must be a JSON object")
+
+        if _is_orca_look_around():
+            _debug_log("-> PASSTHROUGH (Orca answers look-around approvals)")
+            return 0
 
         request = build_app_request(hook_input)
         _debug_log(
